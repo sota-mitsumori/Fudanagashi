@@ -30,8 +30,6 @@ class CardGameViewModel: ObservableObject {
     
     // Synced Properties
     @Published var pastResults: [GameResult] = []
-    @Published var currentStreak: Int = 0
-    @Published var bestStreak: Int = 0
 
     // Device-Local Settings
     @AppStorage("randomRotation") private var randomRotation: Bool = true
@@ -42,8 +40,9 @@ class CardGameViewModel: ObservableObject {
 
     // iCloud Keys
     private let pastResultsKey = "pastResults_v2"
-    private let currentStreakKey = "currentStreak"
-    private let bestStreakKey = "bestStreak"
+    private let resetDateKey = "resetDate"
+    /// この端末が最後に反映したリセット日時（端末ローカル）
+    private let appliedResetDateKey = "appliedResetDate"
 
     var gameTimer: AnyCancellable?
     
@@ -78,30 +77,21 @@ class CardGameViewModel: ObservableObject {
 
         // 1. Read Local Data
         let localPastResults = (try? JSONDecoder().decode([GameResult].self, from: localResultsData)) ?? []
-        let localCurrentStreak = userDefaults.integer(forKey: "currentStreak")
-        let localBestStreak = userDefaults.integer(forKey: "bestStreak")
 
         // 2. Read iCloud Data
         var icloudPastResults: [GameResult] = []
         if let icloudResultsData = iCloudStore.data(forKey: pastResultsKey) {
             icloudPastResults = (try? JSONDecoder().decode([GameResult].self, from: icloudResultsData)) ?? []
         }
-        let icloudCurrentStreak = Int(iCloudStore.longLong(forKey: currentStreakKey))
-        let icloudBestStreak = Int(iCloudStore.longLong(forKey: bestStreakKey))
 
         // 3. Merge Data
         let combinedResults = Set(localPastResults + icloudPastResults)
         let mergedPastResults = Array(combinedResults)
 
-        let mergedCurrentStreak = max(localCurrentStreak, icloudCurrentStreak)
-        let mergedBestStreak = max(localBestStreak, icloudBestStreak)
-
         // 4. Save Merged Data to iCloud
         if let encodedResults = try? JSONEncoder().encode(mergedPastResults) {
             iCloudStore.set(encodedResults, forKey: pastResultsKey)
         }
-        iCloudStore.set(Int64(mergedCurrentStreak), forKey: currentStreakKey)
-        iCloudStore.set(Int64(mergedBestStreak), forKey: bestStreakKey)
         iCloudStore.synchronize()
 
         print("Successfully merged data. Cleaning up local data...")
@@ -119,6 +109,28 @@ class CardGameViewModel: ObservableObject {
         loadFromiCloud(completion: {})
     }
     
+    /// iCloud上のリセット日時（未リセットなら 0）
+    private var iCloudResetDate: TimeInterval {
+        iCloudStore.double(forKey: resetDateKey)
+    }
+
+    /// 他端末でリセットされていたら、この端末のローカルデータも破棄する
+    /// （そうしないと古いローカルデータがマージでiCloudに書き戻されてしまう）
+    private func applyRemoteResetIfNeeded() {
+        let remoteReset = iCloudResetDate
+        let appliedReset = UserDefaults.standard.double(forKey: appliedResetDateKey)
+        guard remoteReset > appliedReset else { return }
+        pastResults.removeAll()
+        UserDefaults.standard.set(remoteReset, forKey: appliedResetDateKey)
+    }
+
+    /// リセット日時以前の記録を除外する
+    private func filterReset(_ results: [GameResult]) -> [GameResult] {
+        let resetDate = iCloudResetDate
+        guard resetDate > 0 else { return results }
+        return results.filter { $0.date.timeIntervalSince1970 > resetDate }
+    }
+
     func loadFromiCloud(completion: @escaping () -> Void) {
         iCloudStore.synchronize()
 
@@ -127,56 +139,41 @@ class CardGameViewModel: ObservableObject {
         if let icloudResultsData = iCloudStore.data(forKey: pastResultsKey) {
             icloudPastResults = (try? JSONDecoder().decode([GameResult].self, from: icloudResultsData)) ?? []
         }
-        let icloudCurrentStreak = Int(iCloudStore.longLong(forKey: currentStreakKey))
-        let icloudBestStreak = Int(iCloudStore.longLong(forKey: bestStreakKey))
-
         DispatchQueue.main.async {
+            self.applyRemoteResetIfNeeded()
+
             // ローカルのデータとiCloudのデータをマージする
             // (読み込み時にもマージを行い、不意なデータ損失を防ぐ)
             let combinedResults = Set(self.pastResults + icloudPastResults)
-            let mergedPastResults = Array(combinedResults)
-            
-            // データが空でない方を優先する
-            if !mergedPastResults.isEmpty {
-                self.pastResults = mergedPastResults
-            }
+            let mergedPastResults = self.filterReset(Array(combinedResults))
+            self.pastResults = mergedPastResults
 
-            self.currentStreak = max(self.currentStreak, icloudCurrentStreak)
-            self.bestStreak = max(self.bestStreak, icloudBestStreak)
-            
             // 完了を通知
             completion()
         }
     }
 
     func saveToiCloud() {
+        applyRemoteResetIfNeeded()
+
         // 1. iCloudから現在のデータを読み込む
         var icloudPastResults: [GameResult] = []
         if let icloudResultsData = iCloudStore.data(forKey: pastResultsKey) {
             icloudPastResults = (try? JSONDecoder().decode([GameResult].self, from: icloudResultsData)) ?? []
         }
-        let icloudCurrentStreak = Int(iCloudStore.longLong(forKey: currentStreakKey))
-        let icloudBestStreak = Int(iCloudStore.longLong(forKey: bestStreakKey))
-
         // 2. ローカルのデータとiCloudのデータをマージする
         let combinedResults = Set(self.pastResults + icloudPastResults)
-        let mergedPastResults = Array(combinedResults)
-        let mergedCurrentStreak = max(self.currentStreak, icloudCurrentStreak)
-        let mergedBestStreak = max(self.bestStreak, icloudBestStreak)
+        let mergedPastResults = filterReset(Array(combinedResults))
 
         // 3. マージしたデータをiCloudに保存する
         if let encoded = try? JSONEncoder().encode(mergedPastResults) {
             iCloudStore.set(encoded, forKey: pastResultsKey)
         }
-        iCloudStore.set(Int64(mergedCurrentStreak), forKey: currentStreakKey)
-        iCloudStore.set(Int64(mergedBestStreak), forKey: bestStreakKey)
         iCloudStore.synchronize()
 
         // 4. マージしたデータをローカルのViewModelにも反映させる
         DispatchQueue.main.async {
             self.pastResults = mergedPastResults
-            self.currentStreak = mergedCurrentStreak
-            self.bestStreak = mergedBestStreak
         }
     }
     
@@ -252,10 +249,17 @@ class CardGameViewModel: ObservableObject {
     }
     
     func resetPastResults() {
+        // saveToiCloud() はiCloudの既存データとマージするため、
+        // リセット時はマージせずに直接空データを書き込む
+        let now = Date().timeIntervalSince1970
         pastResults.removeAll()
-        currentStreak = 0
-        bestStreak = 0
-        saveToiCloud()
+
+        if let encoded = try? JSONEncoder().encode([GameResult]()) {
+            iCloudStore.set(encoded, forKey: pastResultsKey)
+        }
+        iCloudStore.set(now, forKey: resetDateKey)
+        iCloudStore.synchronize()
+        UserDefaults.standard.set(now, forKey: appliedResetDateKey)
     }
     
     func startButtonTapped() {
@@ -300,20 +304,12 @@ class CardGameViewModel: ObservableObject {
         if let startTime = startTime, let endTime = endTime {
             let elapsedTime = endTime.timeIntervalSince(startTime)
             
+            // 記録を追加する前に判定する（追加後だと自分自身と比較して常に false になる）
+            let isNewBest = bestScore == nil || bestScore == 0.00 || elapsedTime < bestScore!
+
             let newResult = GameResult(date: Date(), elapsedTime: elapsedTime)
             pastResults.append(newResult)
-            
-            let isNewBest = bestScore == nil || bestScore == 0.00 || elapsedTime < bestScore!
-            
-            if isNewBest {
-                currentStreak += 1
-                if currentStreak > bestStreak {
-                    bestStreak = currentStreak
-                }
-            } else {
-                currentStreak = 0
-            }
-            
+
             saveToiCloud()
             
             let timeString = String(format: "%.2f", elapsedTime)

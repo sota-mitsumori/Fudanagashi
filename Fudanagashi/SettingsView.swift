@@ -104,7 +104,7 @@ struct SettingsView: View {
                 }
                 
                 Section(header: Text("バージョン")) {
-                    Text("Version 2.4.1 (2026.08.12)")
+                    Text("Version 2.4.2 (2026.11.29)")
                 }
             }
             .navigationBarTitle("設定", displayMode: .inline)

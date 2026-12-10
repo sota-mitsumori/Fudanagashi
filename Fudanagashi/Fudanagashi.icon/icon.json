@@ -20,9 +20,48 @@
       "blur-material" : 0,
       "layers" : [
         {
+          "blend-mode-specializations" : [
+            {
+              "value" : "normal"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "normal"
+            }
+          ],
+          "fill-specializations" : [
+            {
+              "value" : "automatic"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "automatic"
+            }
+          ],
+          "glass" : true,
+          "image-name" : "christmas_hat.png",
+          "name" : "christmas_hat",
+          "opacity" : 1,
+          "position" : {
+            "scale" : 0.25,
+            "translation-in-points" : [
+              294.79999999999995,
+              -350
+            ]
+          }
+        },
+        {
           "blend-mode" : "normal",
           "fill" : "automatic",
-          "glass" : true,
+          "glass-specializations" : [
+            {
+              "value" : true
+            },
+            {
+              "appearance" : "dark",
+              "value" : true
+            }
+          ],
           "hidden" : false,
           "image-name" : "torifuda_F_1.svg",
           "name" : "fudanagashi_icon",
